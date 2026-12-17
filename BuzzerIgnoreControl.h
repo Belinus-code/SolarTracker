@@ -19,6 +19,11 @@
 // device, not going by the protocol docs' naming.
 class BuzzerIgnoreControl {
 public:
+    // Restores a mute that was still active before a restart - the inverter
+    // keeps the flag, so without this nothing would ever re-enable its buzzer.
+    // Call once LittleFS is mounted.
+    void begin();
+
     // Call once every `sampleCycleMs` tick (i.e. the same cadence
     // SolarTracker.ino already polls QPIGS at), only while sampling is
     // enabled - issues one QPIWS query to check the battery-low alarm, and
@@ -31,6 +36,13 @@ public:
     // left unchanged so the button can just be pressed again.
     bool activateIgnore(InverterLink& inverter);
 
+    // Hardware mute switch, call every loop() with its position. On: muted,
+    // and not re-armed automatically. Turned off again: the buzzer is
+    // re-enabled. Sends a command only when something has to change, and then
+    // at most one per cooldown, so a faulty switch or an unreachable inverter
+    // can't keep the serial line busy.
+    void serviceMuteSwitch(InverterLink& inverter, bool switchOn);
+
     // Whether the last successful QPIWS poll saw the battery-low alarm
     // active - the web UI shows the "Ignore Warning this time" button only
     // while this is true.
@@ -41,6 +53,19 @@ public:
     bool ignoreActive() const { return _ignoreActive; }
 
 private:
+    static constexpr const char* kMutedPath = "/buzzer_muted";   // exists while muted
+    static constexpr const char* kSwitchPath = "/buzzer_switch"; // exists while muted by the switch
+    static constexpr uint32_t kCooldownMs = 10000;
+    static constexpr uint32_t kRetryCooldownMs = 30000; // after a failed command
+
+    bool setBuzzerMuted(InverterLink& inverter, bool muted);
+
+    bool _switchOn = false;
+    bool _mutedBySwitch = false;   // survives a restart, so switching off still re-enables
+    bool _switchConfirmed = false; // inverter has acknowledged the switch's mute
+    uint32_t _lastSwitchCommandMs = 0;
+    uint32_t _switchCooldownMs = 0;
+
     bool _batteryLowAlarmActive = false;
     bool _ignoreActive = false;
     uint32_t _lastWarningSeenMs = 0;

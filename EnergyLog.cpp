@@ -97,8 +97,10 @@ void EnergyLog::saveRingSlot(uint8_t index) {
     File file = LittleFS.open(kRingPath, "r+");
     if (!file) return;
 
+    // The header is the slot to write next (= the oldest one): that's where
+    // loadRingBuffer() continues after a restart, and where the web UI starts.
     file.seek(0);
-    file.write(index);
+    file.write((uint8_t)((index + 1) % kSlotsPerDay));
 
     uint32_t offset = 1 + (index * sizeof(RingSlot));
     file.seek(offset);
@@ -139,8 +141,8 @@ void EnergyLog::noteMainsOnline(bool mainsOnline) {
     if (!mainsOnline) _periodMainsOffline = true;
 }
 
-void EnergyLog::update(uint32_t savingCycleMs, bool loggingEnabled) {
-    if (millis() - _lastSaveMs < savingCycleMs) return;
+bool EnergyLog::update(uint32_t savingCycleMs, bool loggingEnabled) {
+    if (millis() - _lastSaveMs < savingCycleMs) return false;
     _lastSaveMs += savingCycleMs;
 
     // At least one noteMainsOnline(false) this period means the whole
@@ -152,7 +154,7 @@ void EnergyLog::update(uint32_t savingCycleMs, bool loggingEnabled) {
         // time) - nothing to average, so skip the flush instead of dividing
         // by zero into the log/ring/totals.
         resetPeriodAccumulators();
-        return;
+        return true;
     }
 
     float batteryAmpAvg = _periodBatteryAmpSum / _sampleCount;
@@ -180,7 +182,7 @@ void EnergyLog::update(uint32_t savingCycleMs, bool loggingEnabled) {
             // period's accumulators untouched until log.bin is writable
             // again (rather than silently dropping the period's data).
             Serial.println("Fehler beim Öffnen der log.bin!");
-            return;
+            return false;
         }
         file.write(buffer, 4);
         file.close();
@@ -212,6 +214,7 @@ void EnergyLog::update(uint32_t savingCycleMs, bool loggingEnabled) {
     }
 
     resetPeriodAccumulators();
+    return true;
 }
 
 void EnergyLog::resetAll() {

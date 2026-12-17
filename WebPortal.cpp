@@ -30,9 +30,9 @@ void sendInverterSetResult(WebServer& server, bool ok) {
 } // namespace
 
 WebPortal::WebPortal(TrackerConfig& config, InverterLink& inverter, EnergyLog& energyLog, InverterRelay& relay,
-                      BuzzerIgnoreControl& buzzerIgnore)
+                      BuzzerIgnoreControl& buzzerIgnore, const SelfMonitor& selfMonitor)
     : _config(config), _inverter(inverter), _energyLog(energyLog), _relay(relay), _buzzerIgnore(buzzerIgnore),
-      _server(80) {}
+      _selfMonitor(selfMonitor), _server(80) {}
 
 void WebPortal::begin() {
     WiFi.setTxPower(WIFI_POWER_19_5dBm);
@@ -72,10 +72,13 @@ void WebPortal::setupRoutes() {
 
     _server.on("/live", HTTP_GET, [this]() { handleLive(); });
     _server.on("/toggle", HTTP_GET, [this]() { handleToggle(); });
+    _server.on("/relay_lock", HTTP_GET, [this]() { handleRelayLockGet(); });
     _server.on("/time", HTTP_GET, [this]() { handleTimeSyncGet(); });
     _server.on("/maintenance/start", HTTP_GET, [this]() { handleMaintenanceStartGet(); });
     _server.on("/maintenance/end", HTTP_GET, [this]() { handleMaintenanceEndGet(); });
     _server.on("/fs_info", HTTP_GET, [this]() { handleFsInfoGet(); });
+    _server.on("/system_info", HTTP_GET, [this]() { handleSystemInfoGet(); });
+    _server.on("/health", HTTP_GET, [this]() { _server.send(200, "text/plain", "ok"); }); // see SelfMonitor
 
     _server.on("/config.bin", HTTP_GET, [this]() { handleConfigGet(); });
     _server.on("/upload_config", HTTP_POST, [this]() { handleConfigUploadPost(); }, [this]() { handleConfigUploadFile(); });
@@ -418,14 +421,36 @@ void WebPortal::handleLive() {
     // Battery-low buzzer state (see BuzzerIgnoreControl) - also just reused
     // from its own background poll, no extra query triggered from here.
     out += ",\"buzz\":{\"lowAlarm\":" + String(_buzzerIgnore.batteryLowAlarmActive() ? "true" : "false") +
-           ",\"ignoreActive\":" + String(_buzzerIgnore.ignoreActive() ? "true" : "false") + "}}";
+           ",\"ignoreActive\":" + String(_buzzerIgnore.ignoreActive() ? "true" : "false") + "}";
+
+    out += ",\"relay\":{\"webLock\":" + String(_relay.webLocked() ? "true" : "false") +
+           ",\"switchLock\":" + String(_relay.switchLocked() ? "true" : "false") + "}}";
 
     _server.send(200, "application/json", out);
 }
 
 void WebPortal::handleToggle() {
-    _relay.toggle();
+    if (!_relay.toggle(_server.arg("force") == "1")) {
+        _server.send(409, "text/plain",
+                     _relay.switchLocked() ? "Die Ger\u00e4testeuerung ist per Hardware-Schalter deaktiviert."
+                                           : "Die Ger\u00e4testeuerung ist auf der Website deaktiviert.");
+        return;
+    }
     _server.send(200, "text/plain", "Inverter Toggle aktiviert!");
+}
+
+void WebPortal::handleRelayLockGet() {
+    if (!_server.hasArg("locked")) {
+        _server.send(400, "text/plain", "locked fehlt");
+        return;
+    }
+    bool locked = _server.arg("locked") != "0";
+    if (!_relay.setWebLock(locked)) {
+        _server.send(500, "text/plain", "Aktiv, aber Speichern fehlgeschlagen - gilt nur bis zum Neustart.");
+        return;
+    }
+    _server.send(200, "text/plain",
+                 locked ? "Steuerung gesperrt - Inverter bleibt an." : "Steuerung durch den ESP wieder erlaubt.");
 }
 
 bool WebPortal::readClientEpoch(uint32_t& outEpoch) {
@@ -490,6 +515,17 @@ void WebPortal::handleFsInfoGet() {
     snprintf(buf, sizeof(buf), "{\"total\":%lu,\"used\":%lu}",
              (unsigned long)LittleFS.totalBytes(), (unsigned long)LittleFS.usedBytes());
     _server.send(200, "application/json", buf);
+}
+
+void WebPortal::handleSystemInfoGet() {
+    String json = "{\"boot\":\"" + String(SelfMonitor::describe(_selfMonitor.bootReason())) + "\",\"selftest\":\"" +
+                  _selfMonitor.selfTestStatus() + "\"";
+    if (_selfMonitor.hasFault()) {
+        json += ",\"fault\":\"" + String(SelfMonitor::describe(_selfMonitor.lastFault())) +
+                "\",\"bootsSinceFault\":" + String((unsigned long)_selfMonitor.bootsSinceFault());
+    }
+    json += "}";
+    _server.send(200, "application/json", json);
 }
 
 void WebPortal::handleRebootGet() {

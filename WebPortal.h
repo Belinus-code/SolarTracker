@@ -8,6 +8,7 @@
 #include "EnergyLog.h"
 #include "InverterLink.h"
 #include "InverterRelay.h"
+#include "SelfMonitor.h"
 #include "TrackerConfig.h"
 
 // The captive-portal AP + HTTP API. Every route below matches the original
@@ -16,7 +17,7 @@
 class WebPortal {
 public:
     WebPortal(TrackerConfig& config, InverterLink& inverter, EnergyLog& energyLog, InverterRelay& relay,
-              BuzzerIgnoreControl& buzzerIgnore);
+              BuzzerIgnoreControl& buzzerIgnore, const SelfMonitor& selfMonitor);
 
     void begin(); // starts the AP, DNS, HTTP routes
     void update(); // call every loop()
@@ -27,6 +28,7 @@ private:
     EnergyLog& _energyLog;
     InverterRelay& _relay;
     BuzzerIgnoreControl& _buzzerIgnore;
+    const SelfMonitor& _selfMonitor;
 
     DNSServer _dnsServer;
     WebServer _server;
@@ -43,6 +45,7 @@ private:
     void handleRoot();
     void handleLive();
     void handleToggle();
+    void handleRelayLockGet(); // ?locked=0|1 - see InverterRelay::setWebLock()
     void handleRebootGet();
     void handleResetLogsGet();
     void handleApiCommandPost();
@@ -50,6 +53,7 @@ private:
     void handleMaintenanceStartGet();
     void handleMaintenanceEndGet();
     void handleFsInfoGet();
+    void handleSystemInfoGet(); // why the ESP started, and the last fault
 
     void handleConfigGet();
     void handleConfigUploadPost();

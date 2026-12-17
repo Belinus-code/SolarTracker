@@ -35,8 +35,9 @@ public:
 
     // Call every loop(); once savingCycleMs has elapsed since the last
     // flush, averages/compresses the accumulated period into the raw log,
-    // rolls the ring buffer forward by one slot and updates totals.
-    void update(uint32_t savingCycleMs, bool loggingEnabled);
+    // rolls the ring buffer forward by one slot and updates totals. Returns
+    // true when a period has just been completed and nothing is left unsaved.
+    bool update(uint32_t savingCycleMs, bool loggingEnabled);
 
     // Wipes log.bin/totals.bin/ring.bin and all in-memory state. Used by the
     // web UI's "reset logs" action.

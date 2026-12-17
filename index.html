@@ -892,6 +892,9 @@
                         <div class="text-sm text-slate-400 space-y-1">
                             <p>Domain: <span class="text-white font-mono">solar.tracker</span></p>
                             <p>Verbindung: <span class="text-white">Lokales WLAN (Access Point / Station)</span></p>
+                            <p>Letzter Start: <span id="sys-boot" class="text-white">-</span></p>
+                            <p>Selbsttest: <span id="sys-selftest" class="text-white">-</span></p>
+                            <p id="sys-fault-row" class="hidden">Letzte Störung: <span id="sys-fault" class="text-amber-400"></span></p>
                         </div>
                     </div>
                     
@@ -900,6 +903,17 @@
                             <i data-lucide="cpu" class="w-4 h-4 text-primary"></i> System & Gerätesteuerung
                         </h3>
                         <p class="text-sm text-slate-400 mb-4">Steuerung des Inverters, Neustart des Systems und Verwaltung der Daten.</p>
+
+                        <div class="flex items-center justify-between gap-3 mb-3 p-3 rounded-lg border border-slate-700">
+                            <div>
+                                <p class="text-sm font-medium text-slate-300">ESP darf den Inverter steuern</p>
+                                <p id="relay-control-status" class="text-xs text-slate-500">Lade...</p>
+                            </div>
+                            <label class="relative inline-flex shrink-0 cursor-pointer">
+                                <input type="checkbox" id="relay-control" onchange="setRelayControl(this)" class="sr-only peer" disabled>
+                                <span class="w-11 h-6 rounded-full bg-slate-600 peer-checked:bg-emerald-500 after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:w-5 after:h-5 after:rounded-full after:bg-white after:transition-transform peer-checked:after:translate-x-5"></span>
+                            </label>
+                        </div>
                         
                         <div class="flex flex-col sm:flex-row flex-wrap gap-3">
                             <button onclick="toggleInverter()" id="btn-toggle" class="bg-slate-700 hover:bg-slate-600 border border-slate-600 px-4 py-2 rounded-lg flex items-center justify-center gap-2 transition-colors font-medium text-sm flex-1">
@@ -1132,7 +1146,7 @@
             setTimeout(() => msg.classList.add('hidden'), 5000);
         }
 
-        async function toggleInverter() {
+        async function toggleInverter(force) {
             const btn = document.getElementById('btn-toggle');
             const originalHtml = btn.innerHTML;
             btn.disabled = true;
@@ -1141,10 +1155,18 @@
             if (typeof lucide !== 'undefined') lucide.createIcons();
 
             try {
-                const response = await fetch('/toggle');
-                if (!response.ok) throw new Error('Netzwerk-Fehler');
+                const response = await fetch(force === true ? '/toggle?force=1' : '/toggle');
                 const responseText = await response.text();
-                showSystemMsg(responseText || 'Inverter Toggle gesendet!', 'success');
+                if (response.status === 409) {
+                    showConfirmModal(
+                        'Gerätesteuerung deaktiviert!',
+                        responseText + ' Soll der Inverter trotzdem getoggelt werden?',
+                        () => { hideResetModal(); toggleInverter(true); },
+                        'Ja, trotzdem togglen', 'power'
+                    );
+                } else {
+                    showSystemMsg(responseText || 'Inverter Toggle gesendet!', response.ok ? 'success' : 'error');
+                }
             } catch (error) {
                 console.log("Fehler beim Inverter Toggle:", error);
                 showSystemMsg('Fehler beim Senden (ESP offline?)', 'error');
@@ -1155,6 +1177,56 @@
                 if (typeof lucide !== 'undefined') lucide.createIcons();
             }
         }
+
+        // --- Relais-Sperre ("ESP darf den Inverter steuern") - Stand kommt aus /live ---
+        let relayControlPending = false;
+
+        function renderRelayControl(relay) {
+            if (relayControlPending) return;
+            const box = document.getElementById('relay-control');
+            const status = document.getElementById('relay-control-status');
+            box.disabled = false;
+            box.checked = !relay.webLock;
+            if (relay.switchLock) {
+                status.textContent = 'Gesperrt durch den Hardware-Schalter - Inverter bleibt an.';
+            } else if (relay.webLock) {
+                status.textContent = 'Gesperrt - Inverter bleibt dauerhaft an.';
+            } else {
+                status.textContent = 'Automatik aktiv.';
+            }
+        }
+
+        async function setRelayControl(box) {
+            relayControlPending = true;
+            box.disabled = true;
+            try {
+                const response = await fetch('/relay_lock?locked=' + (box.checked ? 0 : 1));
+                showSystemMsg(await response.text(), response.ok ? 'success' : 'error');
+            } catch (error) {
+                showSystemMsg('Fehler beim Senden (ESP offline?)', 'error');
+                box.checked = !box.checked;
+            } finally {
+                relayControlPending = false;
+                box.disabled = false;
+                fetchLiveData();
+            }
+        }
+
+        // --- Startgrund / letzte Störung (Selbstüberwachung) ---
+        async function loadSystemInfo() {
+            try {
+                const info = await (await fetch('/system_info')).json();
+                document.getElementById('sys-boot').textContent = info.boot;
+                document.getElementById('sys-selftest').textContent = info.selftest;
+                if (!info.fault) return;
+                const ago = info.bootsSinceFault === 0 ? 'beim letzten Start' : `vor ${info.bootsSinceFault} Neustarts`;
+                document.getElementById('sys-fault').textContent = `${info.fault} (${ago})`;
+                document.getElementById('sys-fault-row').classList.remove('hidden');
+            } catch (error) {
+                console.log("Fehler beim Laden der Systeminfo:", error);
+            }
+        }
+        loadSystemInfo();
 
         async function rebootESP() {
             const btn = document.getElementById('btn-reboot');
@@ -1407,6 +1479,7 @@
         function updateDashboard(data) {
             if (data.full) renderInverterLive(data.full);
             if (data.buzz) renderBuzzerIgnore(data.buzz);
+            if (data.relay) renderRelayControl(data.relay);
 
             const solarPower = data.sol_v * data.sol_a;
             const batteryPower = data.bat_v * data.bat_a;
