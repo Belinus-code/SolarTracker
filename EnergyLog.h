@@ -79,6 +79,10 @@ public:
     void endMaintenance(uint32_t unixEpochSeconds);
 
 private:
+    // log.bin record for a period without any sample. The web UI (index.html)
+    // shows it as a gap.
+    static constexpr uint8_t kEmptyRecord[4] = {0, 0, 0, 0};
+
     struct RingSlot {
         float solarWh;
         float batteryChargeWh;
@@ -140,6 +144,7 @@ private:
     void loadTotals();
     void saveRingSlot(uint8_t index);
     void saveTotals();
+    bool appendLogRecord(const uint8_t (&record)[4]);
 
     uint32_t currentLogRecordCount() const;
     void appendTimestampEntry(uint32_t sampleIndex, uint32_t epochSeconds);

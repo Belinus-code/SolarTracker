@@ -4,6 +4,8 @@
 #include <math.h>
 #include <string.h>
 
+constexpr uint8_t EnergyLog::kEmptyRecord[4]; // needed before C++17
+
 void EnergyLog::begin() {
     resetRingDefaults();
     ensureFilesExist();
@@ -150,9 +152,11 @@ bool EnergyLog::update(uint32_t savingCycleMs, bool loggingEnabled) {
     bool mainsOnlineWholePeriod = !_periodMainsOffline;
 
     if (_sampleCount == 0) {
-        // No samples came in this period (sampling was disabled the whole
-        // time) - nothing to average, so skip the flush instead of dividing
-        // by zero into the log/ring/totals.
+        // Not one sample this period (inverter not answering, or sampling
+        // disabled): nothing goes into ring or totals. log.bin still gets an
+        // empty record - the web UI dates records by counting them, so simply
+        // leaving one out would shift everything after it.
+        if (loggingEnabled && !appendLogRecord(kEmptyRecord)) return false;
         resetPeriodAccumulators();
         return true;
     }
@@ -173,28 +177,14 @@ bool EnergyLog::update(uint32_t savingCycleMs, bool loggingEnabled) {
     buffer[2] = (uint8_t)(solarAmpAvg * (255.0f / 25.0f));
     buffer[3] = (uint8_t)((batteryVoltAvg - 19.0f) * (127.0f / 11.0f)) & 0x7F;
     if (mainsOnlineWholePeriod) buffer[3] |= 0x80;
+    // A measured record must never look like an empty one.
+    if (memcmp(buffer, kEmptyRecord, sizeof(buffer)) == 0) buffer[0] = 1;
 
-    if (loggingEnabled) {
-        File file = LittleFS.open(kLogPath, FILE_APPEND);
-        if (!file) {
-            // Matches the original sketch: bail out of the whole flush on a
-            // write failure, leaving the ring buffer, totals and this
-            // period's accumulators untouched until log.bin is writable
-            // again (rather than silently dropping the period's data).
-            Serial.println("Fehler beim Öffnen der log.bin!");
-            return false;
-        }
-        file.write(buffer, 4);
-        file.close();
-
-        // Lets noteClientTime() tell "a sample already exists this boot -
-        // backdate a timestamp to it" from "nothing written yet - predict
-        // the next one" (see EnergyLog.cpp's noteClientTime()). _lastSaveMs
-        // was just set at the top of this call, so it's exactly this
-        // write's flush time, not stale from an earlier skipped/failed one.
-        _hasWrittenSampleThisBoot = true;
-        _lastWrittenSampleMs = _lastSaveMs;
-    }
+    // Matches the original sketch: bail out of the whole flush on a write
+    // failure, leaving the ring buffer, totals and this period's accumulators
+    // untouched until log.bin is writable again (rather than silently
+    // dropping the period's data).
+    if (loggingEnabled && !appendLogRecord(buffer)) return false;
 
     _ring[_ringIndex] = RingSlot{
         _periodSolarWh, _periodBatteryChargeWh, _periodBatteryDischargeWh,
@@ -214,6 +204,24 @@ bool EnergyLog::update(uint32_t savingCycleMs, bool loggingEnabled) {
     }
 
     resetPeriodAccumulators();
+    return true;
+}
+
+bool EnergyLog::appendLogRecord(const uint8_t (&record)[4]) {
+    File file = LittleFS.open(kLogPath, FILE_APPEND);
+    if (!file) {
+        Serial.println("Fehler beim Öffnen der log.bin!");
+        return false;
+    }
+    file.write(record, sizeof(record));
+    file.close();
+
+    // Lets noteClientTime() tell "a record already exists this boot -
+    // backdate a timestamp to it" from "nothing written yet - predict the
+    // next one". _lastSaveMs was just set by update(), so it's exactly this
+    // write's flush time, not stale from an earlier skipped/failed one.
+    _hasWrittenSampleThisBoot = true;
+    _lastWrittenSampleMs = _lastSaveMs;
     return true;
 }
 

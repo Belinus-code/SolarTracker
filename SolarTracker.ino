@@ -38,6 +38,12 @@ WebPortal webPortal(config, inverter, energyLog, relay, buzzerIgnore, selfMonito
 
 uint32_t lastSampleMs = 0;
 
+// Every failed query blocks loop() until it times out, which makes the website
+// sluggish - so an inverter that stops answering is only asked now and then.
+constexpr uint8_t kFailuresBeforeBackoff = 3;
+constexpr uint32_t kBackoffCycleMs = 10000;
+uint8_t failedPolls = 0;
+
 void setup() {
     Serial.begin(115200);
 
@@ -71,21 +77,31 @@ void loop() {
     // dropout within a period isn't missed - see EnergyLog::noteMainsOnline().
     energyLog.noteMainsOnline(mainsSensor.isOnline());
 
-    if (millis() - lastSampleMs >= config.sampleCycleMs) {
-        lastSampleMs += config.sampleCycleMs;
+    const uint32_t cycleMs = failedPolls < kFailuresBeforeBackoff ? config.sampleCycleMs
+                                                                  : max(config.sampleCycleMs, kBackoffCycleMs);
+    if (millis() - lastSampleMs >= cycleMs) {
+        lastSampleMs += cycleMs;
+        // Don't try to make up for a long backlog with back-to-back queries.
+        if (millis() - lastSampleMs >= 5 * cycleMs) lastSampleMs = millis();
+
+        bool answered = true;
         if (config.samplingEnabled) {
-            if (inverter.poll()) {
+            answered = inverter.poll();
+            if (answered) {
+                failedPolls = 0;
                 const InverterReading& reading = inverter.lastReading();
                 Serial.printf("SA: %f, SV: %f, BA: %f, BV: %f\n",
                                reading.solarCurrent, reading.solarVoltage,
                                reading.batteryCurrent, reading.batteryVoltage);
+                // Only real readings - a repeated old one would look like data.
+                energyLog.addSample(reading, config.sampleCycleMs);
             } else {
                 Serial.println("Querry Failed!");
+                if (failedPolls < kFailuresBeforeBackoff) failedPolls++;
             }
-            energyLog.addSample(inverter.lastReading(), config.sampleCycleMs);
         }
         // Also while sampling is off, if muted - the buzzer has to get re-armed.
-        if (config.samplingEnabled || buzzerIgnore.ignoreActive()) {
+        if (answered && (config.samplingEnabled || buzzerIgnore.ignoreActive())) {
             buzzerIgnore.update(inverter, config.savingCycleMs);
         }
     }

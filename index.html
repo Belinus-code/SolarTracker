@@ -929,6 +929,55 @@
                         <div id="system-msg" class="text-sm font-medium mt-3 hidden transition-opacity text-center"></div>
                     </div>
 
+                    <!-- Verdrahtung: Pins wie in SolarTracker.ino -->
+                    <div class="bg-slate-800/50 p-4 rounded-lg border border-slate-700 mt-4">
+                        <h3 class="font-medium text-slate-300 mb-2 flex items-center gap-2">
+                            <i data-lucide="cpu" class="w-4 h-4 text-primary"></i> Anschlussbelegung ESP32
+                        </h3>
+                        <ul class="text-sm divide-y divide-slate-700">
+                            <li class="py-2">
+                                <div class="flex justify-between gap-3"><span class="text-slate-300">Netz-Sensor</span><span class="text-white font-mono whitespace-nowrap">GPIO19</span></div>
+                                <div class="text-xs text-slate-500">Eingang, HIGH = 220 V vorhanden</div>
+                            </li>
+                            <li class="py-2">
+                                <div class="flex justify-between gap-3"><span class="text-slate-300">Relais</span><span class="text-white font-mono whitespace-nowrap">GPIO18</span></div>
+                                <div class="text-xs text-slate-500">Ausgang, Inverterschalter am NC-Kontakt</div>
+                            </li>
+                            <li class="py-2">
+                                <div class="flex justify-between gap-3"><span class="text-slate-300">UART RX</span><span class="text-white font-mono whitespace-nowrap">GPIO16</span></div>
+                                <div class="text-xs text-slate-500">Daten vom Inverter (RS232-Wandler)</div>
+                            </li>
+                            <li class="py-2">
+                                <div class="flex justify-between gap-3"><span class="text-slate-300">UART TX</span><span class="text-white font-mono whitespace-nowrap">GPIO17</span></div>
+                                <div class="text-xs text-slate-500">Daten zum Inverter (RS232-Wandler)</div>
+                            </li>
+                            <li class="py-2">
+                                <div class="flex justify-between gap-3"><span class="text-slate-300">Schalter &quot;Steuerung pausieren&quot;</span><span class="text-white font-mono whitespace-nowrap">GPIO32</span></div>
+                                <div class="text-xs text-slate-500">nach GND, ON = pausiert</div>
+                            </li>
+                            <li class="py-2">
+                                <div class="flex justify-between gap-3"><span class="text-slate-300">Schalter &quot;Stumm&quot;</span><span class="text-white font-mono whitespace-nowrap">GPIO33</span></div>
+                                <div class="text-xs text-slate-500">nach GND, ON = stumm</div>
+                            </li>
+                            <li class="py-2">
+                                <div class="flex justify-between gap-3"><span class="text-slate-300">LED grün (Lebenszeichen)</span><span class="text-white font-mono whitespace-nowrap">GPIO25</span></div>
+                                <div class="text-xs text-slate-500">330 &Omega; in Reihe, nach GND</div>
+                            </li>
+                            <li class="py-2">
+                                <div class="flex justify-between gap-3"><span class="text-slate-300">LED rot (Batterie leer)</span><span class="text-white font-mono whitespace-nowrap">GPIO26</span></div>
+                                <div class="text-xs text-slate-500">1 k&Omega; in Reihe, nach GND</div>
+                            </li>
+                            <li class="py-2">
+                                <div class="flex justify-between gap-3"><span class="text-slate-300">Schalter &quot;ESP aus&quot;</span><span class="text-white font-mono whitespace-nowrap">EN</span></div>
+                                <div class="text-xs text-slate-500">nach GND, ON = ESP aus</div>
+                            </li>
+                            <li class="py-2">
+                                <div class="flex justify-between gap-3"><span class="text-slate-300">Schalter &quot;Inverter aus&quot;</span><span class="text-white font-mono whitespace-nowrap">&ndash;</span></div>
+                                <div class="text-xs text-slate-500">in Reihe zum NC-Kontakt, ON = Inverter an</div>
+                            </li>
+                        </ul>
+                    </div>
+
                     <!-- Wartungsmodus -->
                     <div class="bg-slate-800/50 p-4 rounded-lg border border-slate-700 mt-4">
                         <h3 class="font-medium text-slate-300 mb-2 flex items-center gap-2">
@@ -1909,8 +1958,12 @@
 
                 const sampleDate = dateForSample(i);
 
-                // CSV speichert ALLE Daten
-                globalLogData.push({
+                // Vier Nullbytes = Zeitraum ohne Messwert (Inverter hat nicht
+                // geantwortet, siehe EnergyLog::kEmptyRecord): Lücke im Diagramm.
+                const isGap = b0 === 0 && b1 === 0 && b2 === 0 && b3 === 0;
+
+                // CSV speichert ALLE Messwerte
+                if (!isGap) globalLogData.push({
                     date: sampleDate.toLocaleString('de-DE'),
                     sol_v: sol_volt, sol_a: sol_amp, bat_v: bat_volt, bat_a: bat_amp, inv: inverter_on
                 });
@@ -1918,11 +1971,11 @@
                 // Chart bekommt nur reduzierte Datenpunkte
                 if (i % step === 0 || i === numSamples - 1) {
                     labels.push(sampleDate.toLocaleString('de-DE', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }));
-                    dataSolV.push(sol_volt);
-                    dataBatV.push(bat_volt);
-                    dataInvStatus.push(inverter_on ? 1 : 0);
-                    dataSolA.push(sol_amp);
-                    dataBatA.push(bat_amp);
+                    dataSolV.push(isGap ? null : sol_volt);
+                    dataBatV.push(isGap ? null : bat_volt);
+                    dataInvStatus.push(isGap ? null : (inverter_on ? 1 : 0));
+                    dataSolA.push(isGap ? null : sol_amp);
+                    dataBatA.push(isGap ? null : bat_amp);
                 }
             }
 
