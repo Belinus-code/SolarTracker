@@ -43,6 +43,8 @@ private:
     void handleDeleteFileGet(); // ?path=/foo - called via fetch() from the /update file list, not visited directly
 
     void handleRoot();
+    void handlePortalGet(); // start page of the phone's sign-in window
+    void handleNotFound();  // redirects connectivity checks there
     void handleLive();
     void handleToggle();
     void handleRelayLockGet(); // ?locked=0|1 - see InverterRelay::setWebLock()

@@ -42,10 +42,9 @@ void WebPortal::begin() {
     IPAddress apIP = WiFi.softAPIP();
     // "*" (not a specific hostname) makes DNSServer answer every query with
     // our own IP, including a phone's connectivity-check domains
-    // (connectivitycheck.gstatic.com, captive.apple.com, ...) - that's what
-    // makes the OS recognize this as a captive portal instead of "no
-    // internet", which is what was pushing phones onto mobile data instead
-    // of actually using this WiFi to reach the dashboard.
+    // (connectivitycheck.gstatic.com, captive.apple.com, ...). Together with
+    // the redirect in handleNotFound() that makes the OS treat this WiFi as a
+    // captive portal and offer its "sign in" window.
     _dnsServer.start(53, "*", apIP);
 
     setupRoutes();
@@ -65,6 +64,8 @@ void WebPortal::setupRoutes() {
     _server.on("/delete", HTTP_GET, [this]() { handleDeleteFileGet(); });
 
     _server.on("/", HTTP_GET, [this]() { handleRoot(); });
+    _server.on("/portal", HTTP_GET, [this]() { handlePortalGet(); });
+    _server.onNotFound([this]() { handleNotFound(); });
     _server.on("/log.bin", HTTP_GET, [this]() { streamStoredFile(EnergyLog::kLogPath, "application/octet-stream"); });
     _server.on("/ring.bin", HTTP_GET, [this]() { streamStoredFile(EnergyLog::kRingPath, "application/octet-stream"); });
     _server.on("/totals.bin", HTTP_GET, [this]() { streamStoredFile(EnergyLog::kTotalsPath, "application/octet-stream"); });
@@ -173,6 +174,8 @@ button,input[type=submit]{padding:8px 16px;margin-top:8px;}
 <body>
 <h2>LittleFS Datei Upload</h2>
 
+<p id="portal-hint" style="display:none;color:#b00;">Im Anmeldefenster des Handys l&auml;sst sich keine Datei ausw&auml;hlen. Bitte 192.168.4.1/update in Chrome oder Safari &ouml;ffnen.</p>
+
 <div class="box">
 <h3>Komprimiert hochladen (.gz)</h3>
 <p>Komprimiert die Datei im Browser (gzip) und h&auml;ngt .gz an den Dateinamen an, bevor sie hochgeladen wird.</p>
@@ -199,6 +202,11 @@ button,input[type=submit]{padding:8px 16px;margin-top:8px;}
 </div>
 
 <script>
+if (/; wv\)/.test(navigator.userAgent) ||
+            (/iPhone|iPad|iPod/.test(navigator.userAgent) && !/Safari\//.test(navigator.userAgent))) {
+    document.getElementById("portal-hint").style.display = "block";
+}
+
 if (typeof CompressionStream === "undefined") {
     document.getElementById("gzip-unsupported").style.display = "block";
     document.getElementById("gzip-btn").disabled = true;
@@ -286,7 +294,7 @@ async function loadFileList() {
             const delBtn = document.createElement("button");
             delBtn.className = "del";
             delBtn.textContent = "Loeschen";
-            delBtn.onclick = () => deleteFile(f.name);
+            delBtn.onclick = () => deleteFile(delBtn, f.name);
 
             li.appendChild(nameSpan);
             li.appendChild(sizeSpan);
@@ -298,15 +306,23 @@ async function loadFileList() {
     }
 }
 
-async function deleteFile(name) {
-    if (!confirm(name + " wirklich loeschen?")) return;
+// Zweimal tippen statt confirm()/alert(): solche Dialoge zeigt nicht jeder
+// Browser an, und dann wuerde der Knopf scheinbar nichts tun.
+async function deleteFile(button, name) {
+    if (!button.dataset.armed) {
+        button.dataset.armed = "1";
+        button.textContent = "Wirklich?";
+        setTimeout(() => { delete button.dataset.armed; button.textContent = "Loeschen"; }, 4000);
+        return;
+    }
+    const status = document.getElementById("file-list-status");
     try {
         const res = await fetch("/delete?path=" + encodeURIComponent(name));
         const text = await res.text();
-        if (!res.ok) { alert("Fehler: " + text); return; }
+        if (!res.ok) { status.textContent = "Fehler: " + text; return; }
         loadFileList();
     } catch (err) {
-        alert("Fehler: " + err);
+        status.textContent = "Fehler: " + err;
     }
 }
 
@@ -391,6 +407,53 @@ void WebPortal::handleRoot() {
     }
     _server.streamFile(file, "text/html");
     file.close();
+}
+
+void WebPortal::handleNotFound() {
+    // Addressed to us, so really a missing file. Anything else is a phone
+    // checking for internet (or someone typing some other address) and gets
+    // sent to the start page of the captive portal.
+    const String ip = WiFi.softAPIP().toString();
+    const String host = _server.hostHeader();
+    if (host.startsWith(ip) || host.startsWith("solar.tracker")) {
+        _server.send(404, "text/plain", "Nicht gefunden");
+        return;
+    }
+    _server.sendHeader("Location", "http://" + ip + "/portal");
+    _server.sendHeader("Cache-Control", "no-store");
+    _server.send(302, "text/plain", "");
+}
+
+void WebPortal::handlePortalGet() {
+    // Shown in the phone's sign-in window. That is a stripped-down browser
+    // which keeps every link to itself - it can't hand the address over to
+    // Chrome or Safari, hence the address to type in. No external assets, so
+    // it appears at once.
+    _server.send(200, "text/html; charset=utf-8", R"HTML(<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Solar Tracker</title>
+<style>
+body{font-family:sans-serif;background:#0f172a;color:#e2e8f0;margin:0;padding:24px;text-align:center;}
+.wrap{max-width:360px;margin:0 auto;}
+a.btn{display:block;background:#3b82f6;color:#fff;text-decoration:none;font-size:20px;font-weight:bold;padding:18px;border-radius:12px;margin:24px 0 32px;}
+p{color:#94a3b8;line-height:1.5;text-align:left;}
+.addr{display:block;font-family:monospace;font-size:26px;color:#fff;user-select:all;-webkit-user-select:all;}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>Solar Tracker</h1>
+<a class="btn" href="/?portal=1">Website &ouml;ffnen</a>
+<p>Lieber in Chrome oder Safari? Dort diese Adresse eingeben:</p>
+<span class="addr">192.168.4.1</span>
+<p>L&auml;dt die Seite dort nicht, die mobilen Daten ausschalten.</p>
+</div>
+</body>
+</html>
+)HTML");
 }
 
 void WebPortal::streamStoredFile(const char* path, const char* contentType) {
