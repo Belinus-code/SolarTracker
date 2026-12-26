@@ -903,6 +903,11 @@
                             <p>Selbsttest: <span id="sys-selftest" class="text-white">-</span></p>
                             <p id="sys-fault-row" class="hidden">Letzte Störung: <span id="sys-fault" class="text-amber-400"></span></p>
                         </div>
+                        <label class="flex items-center gap-2 mt-3 text-sm text-slate-300 cursor-pointer">
+                            <input type="checkbox" id="selftest-enabled" onchange="setSelfTest(this)" class="w-4 h-4 accent-emerald-500" disabled>
+                            Selbsttest mit automatischem Neustart
+                        </label>
+                        <div id="selftest-msg" class="hidden"></div>
                     </div>
                     
                     <div class="bg-slate-800/50 p-4 rounded-lg border border-slate-700 mt-4">
@@ -1295,6 +1300,9 @@
                 const info = await (await fetch('/system_info')).json();
                 document.getElementById('sys-boot').textContent = info.boot;
                 document.getElementById('sys-selftest').textContent = info.selftest;
+                const box = document.getElementById('selftest-enabled');
+                box.checked = info.selftestEnabled !== false;
+                box.disabled = info.selftestEnabled === undefined; // Firmware ohne Schalter
                 if (!info.fault) return;
                 const ago = info.bootsSinceFault === 0 ? 'beim letzten Start' : `vor ${info.bootsSinceFault} Neustarts`;
                 document.getElementById('sys-fault').textContent = `${info.fault} (${ago})`;
@@ -1304,6 +1312,19 @@
             }
         }
         loadSystemInfo();
+
+        async function setSelfTest(box) {
+            box.disabled = true;
+            try {
+                const response = await fetch('/selftest?enabled=' + (box.checked ? 1 : 0));
+                showSystemMsg(await response.text(), response.ok ? 'success' : 'error', 'selftest-msg');
+            } catch (error) {
+                showSystemMsg('Fehler beim Senden (ESP offline?)', 'error', 'selftest-msg');
+                box.checked = !box.checked;
+            }
+            box.disabled = false;
+            loadSystemInfo();
+        }
 
         // Beim Neustart verschwindet das WLAN: Das Anmeldefenster schließt sich
         // dann, und neu laden würde dort nur eine Fehlerseite zeigen.

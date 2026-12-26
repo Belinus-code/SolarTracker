@@ -36,7 +36,18 @@ const char* SelfMonitor::describe(Reason reason) {
     }
 }
 
+bool SelfMonitor::setSelfTestEnabled(bool enabled) {
+    _enabled = enabled;
+    _check = Check::Pending; // an old result says nothing anymore
+    if (enabled) return !LittleFS.exists(kDisabledPath) || LittleFS.remove(kDisabledPath);
+    File file = LittleFS.open(kDisabledPath, FILE_WRITE);
+    if (!file) return false;
+    file.close();
+    return true;
+}
+
 const char* SelfMonitor::selfTestStatus() const {
+    if (!_enabled) return "deaktiviert";
     switch (_check) {
         case Check::Passed: return "OK";
         case Check::Failed: return describe(_failedCheck);
@@ -47,6 +58,7 @@ const char* SelfMonitor::selfTestStatus() const {
 void SelfMonitor::begin() {
     recordBoot();
     _provenBefore = LittleFS.exists(kProvenPath);
+    _enabled = !LittleFS.exists(kDisabledPath);
 
     // The default watchdog timeout (5 s) is shorter than a slow self-test.
     esp_task_wdt_config_t watchdog = {};
@@ -114,8 +126,16 @@ void SelfMonitor::run() {
             delay(1000);
         }
 
+        if (!_enabled) {
+            failures = 0;
+            waitMs = kRetryMs; // look again whether it got switched back on
+            continue;
+        }
+
         Reason failed;
-        if (passes(failed)) {
+        const bool ok = passes(failed);
+        if (!_enabled) continue; // switched off while the check was running
+        if (ok) {
             _check = Check::Passed;
             failures = 0;
             everPassed = true;

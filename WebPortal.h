@@ -17,7 +17,7 @@
 class WebPortal {
 public:
     WebPortal(TrackerConfig& config, InverterLink& inverter, EnergyLog& energyLog, InverterRelay& relay,
-              BuzzerIgnoreControl& buzzerIgnore, const SelfMonitor& selfMonitor);
+              BuzzerIgnoreControl& buzzerIgnore, SelfMonitor& selfMonitor);
 
     void begin(); // starts the AP, DNS, HTTP routes
     void update(); // call every loop()
@@ -28,7 +28,7 @@ private:
     EnergyLog& _energyLog;
     InverterRelay& _relay;
     BuzzerIgnoreControl& _buzzerIgnore;
-    const SelfMonitor& _selfMonitor;
+    SelfMonitor& _selfMonitor;
 
     DNSServer _dnsServer;
     WebServer _server;
@@ -56,6 +56,7 @@ private:
     void handleMaintenanceEndGet();
     void handleFsInfoGet();
     void handleSystemInfoGet(); // why the ESP started, and the last fault
+    void handleSelfTestGet();   // ?enabled=0|1 - see SelfMonitor::setSelfTestEnabled()
 
     void handleConfigGet();
     void handleConfigUploadPost();

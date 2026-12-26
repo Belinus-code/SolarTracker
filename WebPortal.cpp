@@ -30,7 +30,7 @@ void sendInverterSetResult(WebServer& server, bool ok) {
 } // namespace
 
 WebPortal::WebPortal(TrackerConfig& config, InverterLink& inverter, EnergyLog& energyLog, InverterRelay& relay,
-                      BuzzerIgnoreControl& buzzerIgnore, const SelfMonitor& selfMonitor)
+                      BuzzerIgnoreControl& buzzerIgnore, SelfMonitor& selfMonitor)
     : _config(config), _inverter(inverter), _energyLog(energyLog), _relay(relay), _buzzerIgnore(buzzerIgnore),
       _selfMonitor(selfMonitor), _server(80) {}
 
@@ -79,6 +79,7 @@ void WebPortal::setupRoutes() {
     _server.on("/maintenance/end", HTTP_GET, [this]() { handleMaintenanceEndGet(); });
     _server.on("/fs_info", HTTP_GET, [this]() { handleFsInfoGet(); });
     _server.on("/system_info", HTTP_GET, [this]() { handleSystemInfoGet(); });
+    _server.on("/selftest", HTTP_GET, [this]() { handleSelfTestGet(); });
     _server.on("/health", HTTP_GET, [this]() { _server.send(200, "text/plain", "ok"); }); // see SelfMonitor
 
     _server.on("/config.bin", HTTP_GET, [this]() { handleConfigGet(); });
@@ -582,13 +583,27 @@ void WebPortal::handleFsInfoGet() {
 
 void WebPortal::handleSystemInfoGet() {
     String json = "{\"boot\":\"" + String(SelfMonitor::describe(_selfMonitor.bootReason())) + "\",\"selftest\":\"" +
-                  _selfMonitor.selfTestStatus() + "\"";
+                  _selfMonitor.selfTestStatus() + "\",\"selftestEnabled\":" +
+                  (_selfMonitor.selfTestEnabled() ? "true" : "false");
     if (_selfMonitor.hasFault()) {
         json += ",\"fault\":\"" + String(SelfMonitor::describe(_selfMonitor.lastFault())) +
                 "\",\"bootsSinceFault\":" + String((unsigned long)_selfMonitor.bootsSinceFault());
     }
     json += "}";
     _server.send(200, "application/json", json);
+}
+
+void WebPortal::handleSelfTestGet() {
+    if (!_server.hasArg("enabled")) {
+        _server.send(400, "text/plain", "enabled fehlt");
+        return;
+    }
+    bool enabled = _server.arg("enabled") != "0";
+    if (!_selfMonitor.setSelfTestEnabled(enabled)) {
+        _server.send(500, "text/plain", "Aktiv, aber Speichern fehlgeschlagen - gilt nur bis zum Neustart.");
+        return;
+    }
+    _server.send(200, "text/plain", enabled ? "Selbsttest aktiviert." : "Selbsttest deaktiviert.");
 }
 
 void WebPortal::handleRebootGet() {

@@ -32,6 +32,12 @@ public:
     static const char* describe(Reason reason);
     const char* selfTestStatus() const; // result of the latest check, for the website
 
+    // Website switch for the self-test (not the daily restart), survives a
+    // restart. Takes effect immediately even if it couldn't be persisted,
+    // which is what the false return reports.
+    bool setSelfTestEnabled(bool enabled);
+    bool selfTestEnabled() const { return _enabled; }
+
 private:
     static constexpr uint32_t kFirstCheckMs = 60UL * 1000;
     static constexpr uint32_t kCheckIntervalMs = 10UL * 60 * 1000;
@@ -44,11 +50,13 @@ private:
     static constexpr uint32_t kForcedRestartMs = 2 * kDailyRestartMs;
     static constexpr const char* kFaultPath = "/last_fault";
     static constexpr const char* kProvenPath = "/selftest_ok"; // exists once a check has passed
+    static constexpr const char* kDisabledPath = "/selftest_off"; // exists while switched off
 
     enum class Check : uint8_t { Pending, Passed, Failed };
     volatile Check _check = Check::Pending;
     volatile Reason _failedCheck = Reason::Other;
     volatile bool _provenBefore = false;
+    volatile bool _enabled = true;
 
     Reason _bootReason = Reason::Other;
     Reason _lastFault = Reason::Other;
